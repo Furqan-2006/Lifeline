@@ -1,8 +1,8 @@
 """Scenario runner (WP9): one command runs one seeded scenario and writes the run directory.
 
-    sudo python3 -m emulation.run emulation/scenarios/proposal_loss05.toml --variant relay
-    sudo python3 -m emulation.run emulation/scenarios/proposal_loss05.toml --variant baseline --seed 2
-    python3 -m emulation.run emulation/scenarios/proposal_loss05.toml --dry-run   # no Mininet needed
+    sudo python3 -m emulation.scenario_runner emulation/scenarios/loss5.toml --variant relay
+    sudo python3 -m emulation.scenario_runner emulation/scenarios/loss5.toml --variant baseline --seed 2
+    python3 -m emulation.scenario_runner emulation/scenarios/loss5.toml --dry-run   # no Mininet needed
 
 Run directory ``runs/<scenario>_<variant>_s<seed>/`` (design section 3.3):
     n01.jsonl ... nNN.jsonl   node event logs (written by the Lifeline processes)
@@ -19,8 +19,7 @@ logDistance, ad hoc mode g on channel 5). Loss and delay are injected by the nod
 transport, not by the emulator. Node processes read the shared host monotonic clock, so
 ``--start-at`` is an absolute monotonic time and every node schedules its workload from it.
 
-The node entrypoint must accept these flags (see "integration needs" in the WP9 notes):
---node-class, --receiver-delay-ms, --workload, --start-at, besides the existing ones.
+Each station runs ``python3 -m lifeline`` (lifeline/__main__.py).
 """
 
 from __future__ import annotations
@@ -29,6 +28,7 @@ import argparse
 import json
 import os
 import shlex
+import shutil
 import subprocess
 import sys
 import time
@@ -40,7 +40,7 @@ from emulation.planner import Plan, NodePlan, build_plan, position_at, with_seed
 from lifeline.runtime.config import NodeConfig, load_scenario
 
 try:
-    from mininet.log import log, setLogLevel
+    from mininet.log import info, setLogLevel
     from mn_wifi.link import adhoc, wmediumd
     from mn_wifi.net import Mininet_wifi
     from mn_wifi.wmediumdConnector import interference
@@ -169,6 +169,10 @@ def build_manifest(plan: Plan, options: RunOptions, t0: float, started_utc: str,
 
 def write_run_files(plan: Plan, options: RunOptions, rundir: Path, t0: float) -> None:
     rundir.mkdir(parents=True, exist_ok=True)
+    # With --force: node logs are opened for appending, so remove the previous run's files.
+    for old in [*rundir.glob("*.jsonl"), *rundir.glob("*.out")]:
+        old.unlink()
+    shutil.rmtree(rundir / "state", ignore_errors=True)
     (rundir / "state").mkdir(exist_ok=True)
     (rundir / "workload").mkdir(exist_ok=True)
     (rundir / "node.toml").write_text(f'variant = "{options.variant}"\n', encoding="utf-8")
@@ -231,11 +235,11 @@ class _Emulation:
                 f"cd {shlex.quote(str(REPO))} && PYTHONPATH={shlex.quote(str(REPO))} {cmd} > {out} 2>&1 &")
 
     def wait_for_logs(self, timeout: float = 60.0) -> list[str]:
-        """Names of nodes whose log file did not appear in time."""
+        """Names of nodes that had not logged any event in time."""
         deadline = time.monotonic() + timeout
         missing = [n.name for n in self.plan.nodes]
         while missing and time.monotonic() < deadline:
-            missing = [m for m in missing if not (self.rundir / f"{m}.jsonl").exists()]
+            missing = [m for m in missing if not has_events(self.rundir / f"{m}.jsonl")]
             time.sleep(0.2)
         return missing
 
@@ -264,13 +268,13 @@ class _Emulation:
 
     def stop_nodes(self, grace_s: float = 15.0) -> None:
         any_sta = next(iter(self.stas.values()))
-        any_sta.cmd(f"pkill -TERM -f '{NODE_MARKER}' 2>/dev/null")   # SIGTERM: node flushes its log and exits
+        any_sta.cmd(f"pkill -TERM -f -- '{NODE_MARKER}' 2>/dev/null")   # SIGTERM: node flushes its log and exits
         deadline = time.monotonic() + grace_s
         while time.monotonic() < deadline:
             if any_sta.cmd(f"pgrep -fc -- '{NODE_MARKER}'").strip().split()[-1:] == ["0"]:
                 return
             time.sleep(0.3)
-        any_sta.cmd(f"pkill -KILL -f '{NODE_MARKER}' 2>/dev/null")
+        any_sta.cmd(f"pkill -KILL -f -- '{NODE_MARKER}' 2>/dev/null")
 
     def __exit__(self, *exc):
         if self.net is not None:
@@ -282,13 +286,18 @@ class _Emulation:
         return False
 
 
+def has_events(path: Path) -> bool:
+    return path.is_file() and path.stat().st_size > 0
+
+
 def node_errors(plan: Plan, rundir: Path) -> list[str]:
-    """Nodes whose stdout/stderr file contains a Python traceback."""
+    """Nodes that logged nothing, or whose output holds a Python traceback."""
     bad = []
     for node in plan.nodes:
         path = rundir / f"{node.name}.out"
         try:
-            if "Traceback" in path.read_text(encoding="utf-8", errors="replace"):
+            output = path.read_text(encoding="utf-8", errors="replace")
+            if "Traceback" in output or not has_events(rundir / f"{node.name}.jsonl"):
                 bad.append(node.name)
         except OSError:
             bad.append(node.name)
@@ -321,9 +330,11 @@ def run_scenario(scenario, options: RunOptions) -> Path:
             write_run_files(plan, options, rundir, t0)
             emu.launch_nodes(t0)
             missing = emu.wait_for_logs()
+            if missing:
+                emu.stop_nodes()
+                raise RuntimeError(f"no events from {missing}; see {rundir / (missing[0] + '.out')}")
             late = time.monotonic() > t0
-            info(f"nodes launched; start in {max(0.0, t0 - time.monotonic()):.1f} s"
-                 + (f"; no log yet from {missing}" if missing else "") + "\n")
+            info(f"nodes launched; start in {max(0.0, t0 - time.monotonic()):.1f} s\n")
             emu.run_mobility(t0)
             time.sleep(options.tail_s)
             emu.stop_nodes()
@@ -340,7 +351,7 @@ def run_scenario(scenario, options: RunOptions) -> Path:
 
 
 def main(argv: list[str] | None = None) -> int:
-    p = argparse.ArgumentParser(prog="python3 -m emulation.run", description="Run one seeded scenario.")
+    p = argparse.ArgumentParser(prog="python3 -m emulation.scenario_runner", description="Run one seeded scenario.")
     p.add_argument("scenario", type=Path, help="scenario TOML (contract C4 section 4.2)")
     p.add_argument("--variant", choices=("relay", "baseline"), default="relay")
     p.add_argument("--seed", type=int, default=None, help="override run.seed")
@@ -365,6 +376,11 @@ def main(argv: list[str] | None = None) -> int:
         print(f"run: {exc}", file=sys.stderr)
         return 2
     print(f"run directory: {rundir}")
+    if not ns.dry_run:
+        failed = json.loads((rundir / "manifest.json").read_text(encoding="utf-8"))["nodes_with_errors"]
+        if failed:
+            print(f"run: FAILED nodes: {failed}", file=sys.stderr)
+            return 1
     return 0
 
 

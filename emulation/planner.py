@@ -8,7 +8,7 @@ messages. The runner (Linux, Mininet-WiFi) only executes the plan.
 
 Command line, no emulator needed::
 
-    python3 -m emulation.planner emulation/scenarios/proposal_loss05.toml --out plan.json
+    python3 -m emulation.planner emulation/scenarios/loss5.toml --out plan.json
     python3 -m emulation.planner scenario.toml --seed 2
 
 Conventions that are not in contract C4 (all recorded in ``Plan.params``):

@@ -60,6 +60,7 @@ class UdpTransport(Transport):
         receiver_loss: float = 0.0,
         max_frame: int = 1500,
         queue_limit: int = 1000,
+        receiver_delay_ms: float = 0.0,
     ) -> None:
         if (broadcast_addr is None) == (peers is None):
             raise ValueError("give exactly one of broadcast_addr or peers")
@@ -67,10 +68,14 @@ class UdpTransport(Transport):
             raise ValueError("port must be in [0, 65535]")
         if not 0.0 <= receiver_loss <= 1.0:
             raise ValueError("receiver_loss must be in [0, 1]")
+        if receiver_delay_ms < 0:
+            raise ValueError("receiver_delay_ms must be non-negative")
         if max_frame < 1 or queue_limit < 1:
             raise ValueError("max_frame and queue_limit must be at least 1")
 
-        self._clock = clock  # reserved: the transport reads no time
+        self._clock = clock  # used only to sleep for the receiver delay
+        self._delay_s = receiver_delay_ms / 1000.0
+        self._delayed: set[asyncio.Task] = set()
         self._bind_addr = bind_addr
         self._port = port
         self._broadcast_addr = broadcast_addr
@@ -167,6 +172,8 @@ class UdpTransport(Transport):
         if self._closed:
             return
         self._closed = True
+        for task in list(self._delayed):
+            task.cancel()
         if self._udp is not None:
             self._udp.close()  # releases the socket
         self._wake()
@@ -196,11 +203,25 @@ class UdpTransport(Transport):
         if self._loss > 0.0 and self._loss_rng.random() < self._loss:
             c["lost_to_loss"] += 1
             return
-        if len(self._queue) >= self._queue_limit:
-            c["dropped_full"] += 1
+        if self._delay_s > 0.0:
+            task = asyncio.get_running_loop().create_task(self._deliver_later(bytes(data), source_ip))
+            self._delayed.add(task)
+            task.add_done_callback(self._delayed.discard)
             return
-        self._queue.append((bytes(data), source_ip))
-        c["delivered"] += 1
+        self._enqueue(bytes(data), source_ip)
+
+    async def _deliver_later(self, data: bytes, source_ip: str) -> None:
+        await self._clock.sleep(self._delay_s)
+        self._enqueue(data, source_ip)
+
+    def _enqueue(self, data: bytes, source_ip: str) -> None:
+        if self._closed:
+            return
+        if len(self._queue) >= self._queue_limit:
+            self.counters["dropped_full"] += 1
+            return
+        self._queue.append((data, source_ip))
+        self.counters["delivered"] += 1
         self._wake()
 
 

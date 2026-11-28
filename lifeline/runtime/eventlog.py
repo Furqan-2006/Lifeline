@@ -58,6 +58,7 @@ class FileSink:
 
     def write(self, text: str) -> None:
         self._fh.write(text)
+        self._fh.flush()  # visible on disk now: the runner checks it, and a killed node keeps it
 
     def close(self) -> None:
         self._fh.close()
