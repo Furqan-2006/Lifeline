@@ -1,0 +1,12 @@
+PASS  I1 signed HELLO and SOS over 2+ hops
+      12/12 nodes found neighbors, SOS reached 5 hops
+PASS  I2 key discovery, encrypted text over 3+ hops, ACK
+      KEY_REQUEST True, key from reply True, 6 hops, ACK True
+PASS  I3 SOS spreads, repeats, stops when cancelled
+      3 beacons, 10/10 got SOS, 10/10 got cancel, 0 after cancel
+PASS  I3 text carried across a partition
+      delivered at t=84s (mule left at 60s), ACK True
+PASS  I3 forged message rejected
+      4 BAD_SIG drops, 0 deliveries
+PASS  I3 replayed message rejected
+      10 drops after the replay, 0 double deliveries
