@@ -1,0 +1,34 @@
+# 5-node smoke test: checks that a run starts, logs and stops. Not an evaluation scenario.
+# The planner needs duration_s above 180 (60 s warm-up, 120 s drain).
+
+[run]
+name = "smoke5"
+seed = 1
+duration_s = 200.0
+
+[area]
+width_m = 180.0
+height_m = 180.0
+
+[nodes]
+count = 5
+relay_count = 0
+handheld_range_m = 100.0
+relay_range_m = 500.0
+
+[mobility]
+model = "static"
+speed_min_mps = 0.5
+speed_max_mps = 2.0
+
+[loss]
+receiver_loss_probability = 0.05
+per_hop_delay_ms = 20.0
+
+[workload]
+texts = 0
+text_min_separation_m = 0.0
+sos_beacons = 1
+
+[contacts]
+verified_pairs = [["n01", "n02"]]
