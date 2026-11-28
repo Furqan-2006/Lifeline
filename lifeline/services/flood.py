@@ -105,6 +105,7 @@ class FloodEngine:
         self._cfg = cfg
         self._neighbors = neighbors
         self._store = store
+        self.forwarding = True  # False makes this node a dropping relay (WP15 attacker)
         self._me = identity.node_id
         self._rng = node.ctx.rng.child("flood")
         self._windows: dict[bytes, _Window] = {}
@@ -198,7 +199,7 @@ class FloodEngine:
         addressed_to_me = env.recipient_node_id == self._me
         if addressed_to_me or env.recipient_node_id == BROADCAST:
             self._deliver(env)
-        if addressed_to_me:
+        if addressed_to_me or not self.forwarding:
             return
 
         if env.ttl <= 1:

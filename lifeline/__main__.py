@@ -23,7 +23,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from emulation.attacks import Replayer, forge
+from emulation.attacks import Replayer, forge, start_sos_flood
 from emulation.planner import position_at
 from lifeline.protocol.codec import CODEC
 from lifeline.protocol.crypto import Identity, identity_from_seed, node_id_of
@@ -116,6 +116,12 @@ def schedule_workload(node: Node, services: Services, jobs: list[dict], start_at
             node.call_later(delay, attack)
         elif job["kind"] == "replay":
             node.call_later(delay, replayer.replay)
+        elif job["kind"] == "drop":
+            services.flood.forwarding = False  # accepts and delivers, never forwards
+        elif job["kind"] == "sos_flood":
+            def flood_now(rate: float = job["rate"], duration: float = job["duration"]) -> None:
+                start_sos_flood(node, services.flood, rate, duration)
+            node.call_later(delay, flood_now)
         else:
             _log.warning("%s: unknown workload kind %r", node.name, job["kind"])
 

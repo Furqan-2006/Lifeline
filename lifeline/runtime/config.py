@@ -79,6 +79,7 @@ class NodeConfig:
     rate_limit_tx_fps: float = 20
     rate_limit_sos_origin_s: float = 10
     sos_repeat_interval_s: float = 15
+    rate_limits: bool = True  # False only for the SOS flood experiment (WP15)
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "jitter_ms", _as_jitter(self.jitter_ms, "jitter_ms"))
@@ -96,7 +97,7 @@ class NodeConfig:
 
     @property
     def use_rate_limits(self) -> bool:
-        return self.variant == "relay"
+        return self.variant == "relay" and self.rate_limits
 
     @property
     def use_priorities(self) -> bool:
@@ -152,6 +153,8 @@ def _check_number(key: str, value: Any, *, integer: bool) -> None:
 def _validate_node(cfg: NodeConfig) -> None:
     if cfg.variant not in VARIANTS:
         raise ConfigError(f"variant must be one of {list(VARIANTS)}, got {cfg.variant!r}")
+    if not isinstance(cfg.rate_limits, bool):
+        raise ConfigError("rate_limits must be true or false")
 
     for key, (lo, hi) in _NUMERIC_BOUNDS.items():
         value = getattr(cfg, key)
