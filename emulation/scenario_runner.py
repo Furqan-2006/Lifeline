@@ -167,7 +167,8 @@ def build_manifest(plan: Plan, options: RunOptions, t0: float, started_utc: str,
     }
 
 
-def write_run_files(plan: Plan, options: RunOptions, rundir: Path, t0: float) -> None:
+def write_run_files(plan: Plan, options: RunOptions, rundir: Path, t0: float,
+                    workload: dict[str, list[dict]] | None = None) -> None:
     rundir.mkdir(parents=True, exist_ok=True)
     # With --force: node logs are opened for appending, so remove the previous run's files.
     for old in [*rundir.glob("*.jsonl"), *rundir.glob("*.out")]:
@@ -177,7 +178,9 @@ def write_run_files(plan: Plan, options: RunOptions, rundir: Path, t0: float) ->
     (rundir / "workload").mkdir(exist_ok=True)
     (rundir / "node.toml").write_text(f'variant = "{options.variant}"\n', encoding="utf-8")
     (rundir / "plan.json").write_text(json.dumps(plan.to_dict(), indent=1), encoding="utf-8")
-    for name, items in workload_files(plan).items():
+    jobs = workload_files(plan)
+    jobs.update(workload or {})  # scripted jobs (demo) replace the planned ones
+    for name, items in jobs.items():
         (rundir / "workload" / f"{name}.json").write_text(json.dumps(items), encoding="utf-8")
     started = datetime.now(timezone.utc).isoformat(timespec="seconds")
     manifest = build_manifest(plan, options, t0, started, git_state())
@@ -305,7 +308,10 @@ def node_errors(plan: Plan, rundir: Path) -> list[str]:
 
 
 def run_scenario(scenario, options: RunOptions) -> Path:
-    plan = build_plan(scenario)
+    return run_plan(build_plan(scenario), options)
+
+
+def run_plan(plan: Plan, options: RunOptions, workload: dict[str, list[dict]] | None = None) -> Path:
     rundir = run_dir_of(plan, options.variant, options.out_root)
     if rundir.exists() and not options.force:
         raise FileExistsError(f"{rundir} already exists (use --force to overwrite)")
@@ -313,7 +319,7 @@ def run_scenario(scenario, options: RunOptions) -> Path:
 
     if options.dry_run:
         t0 = time.monotonic() + startup
-        write_run_files(plan, options, rundir, t0)
+        write_run_files(plan, options, rundir, t0, workload)
         for index, node in enumerate(plan.nodes, 1):
             print(node_command(plan, node, index, rundir, t0, options))
         return rundir
@@ -327,7 +333,7 @@ def run_scenario(scenario, options: RunOptions) -> Path:
         with _Emulation(plan, options, rundir) as emu:
             emu.build()
             t0 = time.monotonic() + startup
-            write_run_files(plan, options, rundir, t0)
+            write_run_files(plan, options, rundir, t0, workload)
             emu.launch_nodes(t0)
             missing = emu.wait_for_logs()
             if missing:

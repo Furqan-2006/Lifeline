@@ -23,9 +23,10 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+from emulation.attacks import Replayer, forge
 from emulation.planner import position_at
 from lifeline.protocol.codec import CODEC
-from lifeline.protocol.crypto import Identity, identity_from_seed
+from lifeline.protocol.crypto import Identity, identity_from_seed, node_id_of
 from lifeline.runtime.clock import SystemClock
 from lifeline.runtime.config import NodeConfig, load_node_config
 from lifeline.runtime.eventlog import EventLogger
@@ -88,6 +89,8 @@ def build_services(node: Node, node_class: int = 0,
 def schedule_workload(node: Node, services: Services, jobs: list[dict], start_at: float,
                       seed: int) -> None:
     """``t`` in each job is seconds after ``start_at`` (monotonic clock)."""
+    replayer = (Replayer(node, services.flood)
+                if any(job["kind"] == "replay" for job in jobs) else None)
     for job in jobs:
         delay = max(0.0, start_at + job["t"] - node.ctx.clock.now())
         if job["kind"] == "sos":
@@ -97,6 +100,22 @@ def schedule_workload(node: Node, services: Services, jobs: list[dict], start_at
                 services.text.send_text(identity_for(seed, to).public_key,
                                         f"text from {node.name} to {to}")
             node.call_later(delay, send)
+        elif job["kind"] == "sos_cancel":
+            node.call_later(delay, services.sos.cancel)
+        elif job["kind"] == "text_discover":
+            # The contact list holds only the NodeID; the key is fetched with KEY_REQUEST.
+            async def discover_and_send(wait: float = delay, to: str = job["to"]) -> None:
+                await node.ctx.clock.sleep(wait)
+                key = await services.keys.resolve(node_id_of(identity_for(seed, to).public_key),
+                                                  timeout_s=30.0)
+                services.text.send_text(key, f"text from {node.name} to {to}")
+            node.spawn(discover_and_send(), "text-discover")
+        elif job["kind"] == "forge":
+            def attack(victim: str = job["victim"]) -> None:
+                forge(node, identity_for(seed, victim).public_key)
+            node.call_later(delay, attack)
+        elif job["kind"] == "replay":
+            node.call_later(delay, replayer.replay)
         else:
             _log.warning("%s: unknown workload kind %r", node.name, job["kind"])
 

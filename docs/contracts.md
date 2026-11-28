@@ -247,7 +247,7 @@ Accepted by the whole team in a team meeting:
 
 Not contract-affecting and still open: D1 and D8 (the Mininet-WiFi spike, M1), D2 (replay window size, tested in the week 2 harness), D9 and D10 (deferred).
 
-**v0.2 (28 November).** `seq_window` is 1024: HELLOs use up sequence numbers, and at 256 re-offered messages were rejected as replays. Only each sender's latest SOS is buffered. ACKs are re-offered at most twice on the timer and five times for new neighbors.
+**v0.2 (28 November).** `seq_window` is 1024: HELLOs use up sequence numbers, and at 256 re-offered messages were rejected as replays. Only each sender's latest SOS is buffered. ACKs are re-offered at most twice on the timer and five times for new neighbors. `rate_limit_sos_origin_s` counts cancels separately from active beacons, so a cancel is never blocked by the beacon before it.
 
 ## 6. Change control
 

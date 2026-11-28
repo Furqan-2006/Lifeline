@@ -110,7 +110,7 @@ class FloodEngine:
         self._windows: dict[bytes, _Window] = {}
         self._pending: dict[tuple[bytes, int], _Pending] = {}
         self._tx_bucket = _TokenBucket(cfg.rate_limit_tx_fps, cfg.rate_limit_tx_fps)
-        self._sos_last: dict[bytes, float] = {}
+        self._sos_last: dict[tuple[bytes, bool], float] = {}
         self._deliver_callbacks: list[DeliverCallback] = []
         self._accept_callbacks: list[DeliverCallback] = []
         self._duplicate_callbacks: list[Callable[[bytes, int], None]] = []
@@ -184,11 +184,14 @@ class FloodEngine:
             return
 
         if cfg.use_rate_limits and env.msg_type == MsgType.SOS:
-            last = self._sos_last.get(env.sender_pubkey)
+            # A cancel (C1.4 status byte 1) is counted apart from beacons: otherwise one sent
+            # shortly after a repeat would be dropped everywhere and the SOS never stopped.
+            origin = (env.sender_pubkey, env.payload[8:9] == b"\x01")
+            last = self._sos_last.get(origin)
             if last is not None and now - last < cfg.rate_limit_sos_origin_s:
                 self._drop("RATE_LIMIT", env)
                 return
-            self._sos_last[env.sender_pubkey] = now
+            self._sos_last[origin] = now
 
         self._notify(self._accept_callbacks, env)
 
