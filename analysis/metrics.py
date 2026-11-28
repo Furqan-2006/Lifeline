@@ -244,8 +244,10 @@ def compute_run_metrics(run_dir: str | Path) -> RunMetrics:
         if mid not in text_delivers:
             continue
         recip_node = text_delivers[mid]["node"]
-        pos_s = position_at_time(positions, send_info["node"], send_info["t"])
-        pos_r = position_at_time(positions, recip_node, send_info["t"])
+        # positions.jsonl counts from run start; log times are the monotonic clock
+        run_t = send_info["t"] - float(manifest.get("t0_monotonic", 0.0))
+        pos_s = position_at_time(positions, send_info["node"], run_t)
+        pos_r = position_at_time(positions, recip_node, run_t)
         if pos_s is None or pos_r is None:
             continue
         dist_m = math.hypot(pos_s[0] - pos_r[0], pos_s[1] - pos_r[1])

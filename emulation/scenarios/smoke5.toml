@@ -26,7 +26,7 @@ receiver_loss_probability = 0.05
 per_hop_delay_ms = 20.0
 
 [workload]
-texts = 0
+texts = 3
 text_min_separation_m = 0.0
 sos_beacons = 1
 

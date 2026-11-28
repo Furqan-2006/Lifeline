@@ -25,8 +25,10 @@
 #     engine.on_deliver(callback)               # callback(envelope)
 #     engine.submit(signed_envelope)            # send our own message, or a re-offer
 
-# The optional ``store`` is the seam with M2's message store (C2.5): it receives ``put(envelope, now)`` for every 
-# accepted message not addressed to this node.
+# The optional ``store`` is the seam with M2's message store (C2.5): it receives ``put(envelope, now)`` for every
+# accepted message that is forwarded, with the TTL already decremented.
+# ``on_accept(callback(envelope))`` sees every verified new message, also those for other nodes.
+# ``on_duplicate(callback(sender_pubkey, seq_num))`` reports a copy of a message already accepted.
 
 
 from __future__ import annotations
@@ -110,6 +112,8 @@ class FloodEngine:
         self._tx_bucket = _TokenBucket(cfg.rate_limit_tx_fps, cfg.rate_limit_tx_fps)
         self._sos_last: dict[bytes, float] = {}
         self._deliver_callbacks: list[DeliverCallback] = []
+        self._accept_callbacks: list[DeliverCallback] = []
+        self._duplicate_callbacks: list[Callable[[bytes, int], None]] = []
         self.stats = {"delivered": 0, "forwarded": 0, "suppressed":0}
 
         node.add_handler(self.on_envelope)
@@ -133,6 +137,19 @@ class FloodEngine:
     def on_deliver(self, callback: DeliverCallback) -> None:
         self._deliver_callbacks.append(callback)
 
+    def on_accept(self, callback: DeliverCallback) -> None:
+        self._accept_callbacks.append(callback)
+
+    def on_duplicate(self, callback: Callable[[bytes, int], None]) -> None:
+        self._duplicate_callbacks.append(callback)
+
+    def _notify(self, callbacks, *args) -> None:
+        for callback in list(callbacks):
+            try:
+                callback(*args)
+            except Exception:
+                _log.exception(f"{self._ctx.name}: flood callback raised")
+
     def neighbors(self):
         return self._neighbors.neighbors()
     
@@ -155,10 +172,11 @@ class FloodEngine:
         if window is not None and window.seen(env.seq_num):
             self._drop("DUPLICATE", env)
             self._note_duplicate(key)
+            self._notify(self._duplicate_callbacks, *key)
             return 
 
         if not verify_envelope(env):
-            self._drop("BAD SIG", env)
+            self._drop("BAD_SIG", env)
             return
 
         if not self._window_for(env.sender_pubkey).accept(env.seq_num):
@@ -172,22 +190,23 @@ class FloodEngine:
                 return
             self._sos_last[env.sender_pubkey] = now
 
+        self._notify(self._accept_callbacks, env)
+
         addressed_to_me = env.recipient_node_id == self._me
         if addressed_to_me or env.recipient_node_id == BROADCAST:
             self._deliver(env)
         if addressed_to_me:
             return
 
+        if env.ttl <= 1:
+            self._drop("TTL", env)
+            return
         if self._store is not None:
             try:
-                self._store.put(env, now)
+                self._store.put(replace(env, ttl=env.ttl - 1), now)  # a re-offer is one more hop
             except Exception:
                 _log.exception(f"{self._ctx.name}: message store put failed")
-
-        if env.ttl > 1:
-            self._forward(env)
-        else:
-            self._drop("TTL", env)
+        self._forward(env)
 
 # delivery
     def _deliver(self, env: Envelope) -> None:

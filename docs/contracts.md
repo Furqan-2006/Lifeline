@@ -1,6 +1,6 @@
 # Lifeline: Contracts
 
-**Version:** v0.1-draft (not frozen)
+**Version:** v0.2 (replay window and re-offer limits; awaiting team approval)
 
 **Purpose:** The four agreements that let three people build modules independently. After the freeze, code is written against this document, and the document changes only through the process in section 6.
 
@@ -207,7 +207,7 @@ Both use **TOML**, which Python reads with its standard library.
 | `default_ttl`                                                 | 16       | TTL for new messages                                                                                                             |
 | `jitter_ms`                                                   | 10 to 80 | Rebroadcast delay range                                                                                                          |
 | `counter_suppression_k`                                       | 2        | Cancel a rebroadcast after hearing it this many times                                                                            |
-| `seq_window`                                                  | 256      | Per-sender window size                                                                                                           |
+| `seq_window`                                                  | 1024     | Per-sender window size                                                                                                           |
 | `buffer_capacity`                                             | 200      | Messages kept                                                                                                                    |
 | `retention_s`                                                 | 1800     | Local expiry                                                                                                                     |
 | `reoffer_initial_s`, `reoffer_factor`, `reoffer_max_attempts` | 5, 2, 5  | Re-offer backoff                                                                                                                 |
@@ -246,6 +246,8 @@ Accepted by the whole team in a team meeting:
 | D7  | Duplicates and replays are checked by (sender, sequence) in one window; Message ID is for logs and ACK references    |
 
 Not contract-affecting and still open: D1 and D8 (the Mininet-WiFi spike, M1), D2 (replay window size, tested in the week 2 harness), D9 and D10 (deferred).
+
+**v0.2 (28 November).** `seq_window` is 1024: HELLOs use up sequence numbers, and at 256 re-offered messages were rejected as replays. Only each sender's latest SOS is buffered. ACKs are re-offered at most twice on the timer and five times for new neighbors.
 
 ## 6. Change control
 

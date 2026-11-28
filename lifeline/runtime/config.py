@@ -70,7 +70,7 @@ class NodeConfig:
     default_ttl: int = 16
     jitter_ms: tuple[float, float] = (10, 80)
     counter_suppression_k: int = 2
-    seq_window: int = 256
+    seq_window: int = 1024
     buffer_capacity: int = 200
     retention_s: float = 1800
     reoffer_initial_s: float = 5

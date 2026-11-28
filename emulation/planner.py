@@ -20,6 +20,8 @@ Conventions that are not in contract C4 (all recorded in ``Plan.params``):
     neighbor discovery has finished and late messages have time to be delivered
   * texts go between two different handhelds that are at least
     ``text_min_separation_m`` apart at the moment of sending
+  * every ``long_every``-th text uses a pair more than ``long_separation_m``
+    apart, when one exists then, so the 1 km hop metric has data
 """
 
 from __future__ import annotations
@@ -147,7 +149,8 @@ def _random_waypoint(rng: Rng, start: tuple[float, float], width: float, height:
 
 
 def build_plan(scenario: Scenario, *, warmup_s: float = 60.0, drain_s: float = 120.0,
-               pause_max_s: float = 30.0, relays_move: bool = False) -> Plan:
+               pause_max_s: float = 30.0, relays_move: bool = False,
+               long_every: int = 3, long_separation_m: float = 1000.0) -> Plan:
     run, area, nodes, mob = scenario.run, scenario.area, scenario.nodes, scenario.mobility
     if mob.model not in MOBILITY_MODELS:
         raise ValueError(f"mobility.model must be one of {list(MOBILITY_MODELS)}, got {mob.model!r}")
@@ -190,7 +193,16 @@ def build_plan(scenario: Scenario, *, warmup_s: float = 60.0, drain_s: float = 1
         if len(handhelds) < 2:
             raise ValueError("texts need at least two handheld nodes")
         trng = root.child("texts")
-        for t in sorted(trng.uniform(lo, hi) for _ in range(work.texts)):
+        for index, t in enumerate(sorted(trng.uniform(lo, hi) for _ in range(work.texts))):
+            if long_every and index % long_every == 0:
+                far = [(a, b) for a in handhelds for b in handhelds
+                       if math.dist(position_at(a.waypoints, t),
+                                    position_at(b.waypoints, t)) > max(long_separation_m,
+                                                                      work.text_min_separation_m)]
+                if far:
+                    sender, recipient = trng.choice(far)
+                    texts.append(TextJob(t, sender.name, recipient.name))
+                    continue
             for _ in range(1000):
                 sender, recipient = trng.choice(handhelds), trng.choice(handhelds)
                 if sender is recipient:
@@ -232,6 +244,8 @@ def build_plan(scenario: Scenario, *, warmup_s: float = 60.0, drain_s: float = 1
             "speed_max_mps": mob.speed_max_mps,
             "pause_max_s": pause_max_s,
             "relays_move": relays_move,
+            "long_every": long_every,
+            "long_separation_m": long_separation_m,
             "warmup_s": warmup_s,
             "drain_s": drain_s,
             "receiver_loss_probability": scenario.loss.receiver_loss_probability,

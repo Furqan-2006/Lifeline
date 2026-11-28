@@ -2,13 +2,12 @@
 
     python3 -m lifeline --name n01 --log-dir runs/x --broadcast 10.255.255.255 ...
 
-Wires the runtime, UDP transport, neighbor manager and flood engine, then runs
-the node's workload until SIGTERM or SIGINT. The flags are the ones
+Wires the runtime, UDP transport, neighbor manager, flood engine and services,
+then runs the node's workload until SIGTERM or SIGINT. The flags are the ones
 ``emulation/scenario_runner.py`` emits.
 
-Not wired yet: TEXT jobs (waiting for WP7) are skipped with a warning, and an
-SOS job sends a single beacon at position (0, 0); repeat, cancel and real
-positions belong to WP8.
+Emulation shortcut: a node derives a text recipient's public key from the seed
+and the node name (a seeded contact list), so runs send no KEY_REQUEST.
 """
 
 from __future__ import annotations
@@ -19,23 +18,31 @@ import hashlib
 import json
 import logging
 import signal
-import struct
 import sys
+from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 
-from lifeline.protocol.codec import CODEC, build_envelope
+from emulation.planner import position_at
+from lifeline.protocol.codec import CODEC
 from lifeline.protocol.crypto import Identity, identity_from_seed
-from lifeline.protocol.envelope import MsgType
 from lifeline.runtime.clock import SystemClock
 from lifeline.runtime.config import NodeConfig, load_node_config
 from lifeline.runtime.eventlog import EventLogger
 from lifeline.runtime.node import Node
 from lifeline.runtime.rng import Rng
 from lifeline.services.flood import FloodEngine
+from lifeline.services.keys import KeyService
 from lifeline.services.neighbors import NeighborManager
+from lifeline.services.reoffer import ReofferScheduler
+from lifeline.services.sos import SosService
+from lifeline.services.store import MessageStore
+from lifeline.services.text import TextService
+from lifeline.services.trust import TrustStore
 from lifeline.transport.udp import TransportBindError, UdpTransport
 
 _log = logging.getLogger("lifeline.main")
+_METRES_PER_DEGREE = 111_320.0
 
 
 def identity_for(seed: int, name: str) -> Identity:
@@ -43,23 +50,69 @@ def identity_for(seed: int, name: str) -> Identity:
     return identity_from_seed(hashlib.sha256(f"{seed}:{name}".encode()).digest())
 
 
-def send_sos(node: Node, flood: FloodEngine) -> None:
-    payload = struct.pack(">iiB", 0, 0, 0)  # latitude, longitude, status active (C1.4)
-    envelope = build_envelope(node.ctx.identity, node.next_sequence(), MsgType.SOS, payload,
-                              ttl=node.config.default_ttl)
-    node.ctx.log.log("SOS_STATE", mid=envelope.msg_id, status="active")
-    flood.submit(envelope)
+@dataclass
+class Services:
+    neighbors: NeighborManager
+    flood: FloodEngine
+    store: MessageStore
+    keys: KeyService
+    sos: SosService
+    text: TextService
+    reoffer: ReofferScheduler
+
+    def start(self, node: Node) -> None:
+        """Call after ``node.start()``."""
+        self.neighbors.start()
+        node.spawn(self.reoffer.run(), "reoffer")
 
 
-def schedule_workload(node: Node, flood: FloodEngine, jobs: list[dict], start_at: float) -> None:
+def build_services(node: Node, node_class: int = 0,
+                   position: Callable[[], tuple[float, float]] = lambda: (0.0, 0.0)) -> Services:
+    cfg, ctx = node.config, node.ctx
+    neighbors = NeighborManager(node, node_class=node_class)
+    store = MessageStore(cfg.buffer_capacity, cfg.retention_s, cfg.use_priorities,
+                         cfg.reoffer_initial_s, logger=ctx.log)
+    flood = FloodEngine(node, neighbors, store)
+    keys = KeyService(node, flood, neighbors, TrustStore())
+    sos = SosService(node, flood, position)
+    text = TextService(ctx.identity, cfg, ctx.clock, store, ctx.log, node.next_sequence, flood.submit)
+    reoffer = ReofferScheduler(cfg, ctx.clock, store, ctx.log, flood.submit,
+                               on_expire_check=text.expire_retained)
+    flood.on_deliver(text.on_deliver)
+    flood.on_accept(reoffer.on_ack_overheard)
+    flood.on_duplicate(reoffer.on_neighbor_rebroadcast)
+    neighbors.on_new_neighbor(reoffer.on_new_neighbor)
+    return Services(neighbors, flood, store, keys, sos, text, reoffer)
+
+
+def schedule_workload(node: Node, services: Services, jobs: list[dict], start_at: float,
+                      seed: int) -> None:
     """``t`` in each job is seconds after ``start_at`` (monotonic clock)."""
     for job in jobs:
         delay = max(0.0, start_at + job["t"] - node.ctx.clock.now())
         if job["kind"] == "sos":
-            node.call_later(delay, lambda: send_sos(node, flood))
+            node.call_later(delay, services.sos.start)  # repeats until the node stops
+        elif job["kind"] == "text":
+            def send(to: str = job["to"]) -> None:
+                services.text.send_text(identity_for(seed, to).public_key,
+                                        f"text from {node.name} to {to}")
+            node.call_later(delay, send)
         else:
-            _log.warning("%s: %s job at t=%.1f skipped, not implemented yet",
-                         node.name, job["kind"], job["t"])
+            _log.warning("%s: unknown workload kind %r", node.name, job["kind"])
+
+
+def position_source(plan_path: Path, name: str, clock, start_at: float) -> Callable[[], tuple[float, float]]:
+    """(latitude, longitude) following the planned path, with the area's corner at (0, 0)."""
+    if not plan_path.is_file():
+        return lambda: (0.0, 0.0)
+    plan = json.loads(plan_path.read_text(encoding="utf-8"))
+    waypoints = next(tuple(map(tuple, n["waypoints"])) for n in plan["nodes"] if n["name"] == name)
+
+    def position() -> tuple[float, float]:
+        x, y = position_at(waypoints, clock.now() - start_at)
+        return y / _METRES_PER_DEGREE, x / _METRES_PER_DEGREE
+
+    return position
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -92,8 +145,9 @@ async def run(ns: argparse.Namespace) -> None:
     logger = EventLogger(ns.name, clock, path=ns.log_dir / f"{ns.name}.jsonl")
     node = Node(ns.name, config, transport, clock, rng, logger, CODEC,
                 identity=identity_for(ns.seed, ns.name), state_dir=ns.state_dir)
-    neighbors = NeighborManager(node, node_class=ns.node_class)
-    flood = FloodEngine(node, neighbors)
+    start_at = clock.now() if ns.start_at is None else ns.start_at
+    services = build_services(node, ns.node_class,
+                              position_source(ns.log_dir / "plan.json", ns.name, clock, start_at))
 
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
@@ -101,8 +155,8 @@ async def run(ns: argparse.Namespace) -> None:
         loop.add_signal_handler(sig, stop.set)
 
     await node.start()
-    neighbors.start()
-    schedule_workload(node, flood, jobs, clock.now() if ns.start_at is None else ns.start_at)
+    services.start(node)
+    schedule_workload(node, services, jobs, start_at, ns.seed)
     try:
         await stop.wait()
     finally:
