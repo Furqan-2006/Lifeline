@@ -6,7 +6,7 @@ _Working draft v0.1. Team of three. Companion to the System Architecture documen
 
 Your deadline is not fixed in anything I have, so the plan is written in weeks relative to the start: **8 weeks, including one buffer week**, assuming roughly 8 to 10 focused hours per person per week. If your real deadline is shorter, section 9 says what to cut and in what order, and the dependency graphs in sections 2 and 5 stay valid because they show what depends on what, not how long it takes.
 
-Owners follow the roles in the proposal: **M1 is Furqan**, **M2** and **M3** are your teammates. There is one addition: **M3 owns the runtime skeleton** (the node program, the transports, and the event logger) in weeks 1 and 2. That work is on everyone's critical path, and M3's own slice (SOS, key services, attack experiments, dashboard) is the lightest early on, so this evens out the load. If you assign work differently, nothing below breaks; only the owner column changes.
+Owners follow the roles in the proposal: **M1 is Furqan**, **M2 is Abdullah** and **M3 is Abu Bakar** are your teammates. There is one addition: **M3 owns the runtime skeleton** (the node program, the transports, and the event logger) in weeks 1 and 2. That work is on everyone's critical path, and M3's own slice (SOS, key services, attack experiments, dashboard) is the lightest early on, so this evens out the load. If you assign work differently, nothing below breaks; only the owner column changes.
 
 ## 2. Requirements and their dependencies
 
