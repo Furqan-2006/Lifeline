@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+  <title>Lifeline run replay</title>
+  <style><!-- STYLES --></style>
+</head>
+<body>
+  <header class="site-header">
+    <div class="brand"><span class="brand-mark" aria-hidden="true">+</span> Lifeline <span class="brand-caption">Run replay</span></div>
+    <div id="run-meta" class="run-meta"></div>
+  </header>
+  <main>
+    <div class="workspace">
+      <section class="map-panel" aria-labelledby="map-title">
+        <header class="panel-header">
+          <div>
+            <h1 id="map-title">Network map</h1>
+            <p id="map-status"></p>
+          </div>
+          <label class="topology-toggle"><input id="topology" type="checkbox" checked> Neighbor links</label>
+        </header>
+        <div class="map-surface">
+          <canvas id="map" aria-label="Node positions, neighbor links and selected message hops at the current replay time"></canvas>
+        </div>
+        <div class="legend" aria-label="Map legend">
+          <span><i class="dot"></i> Handheld</span>
+          <span><i class="diamond"></i> Relay</span>
+          <span><i class="line"></i> Reported by either node</span>
+          <span><i class="ring"></i> Delivery</span>
+          <span id="role-legend" hidden><i class="role"></i> Dropper / flooder</span>
+        </div>
+        <div class="playback">
+          <div class="playback-top">
+            <button id="play" class="play" type="button">Play</button>
+            <div class="current-time"><output id="time" for="timeline"></output><span id="phase"></span></div>
+            <label class="speed-label" for="speed">Speed</label>
+            <select id="speed">
+              <option value="0.25">0.25×</option><option value="0.5">0.5×</option>
+              <option value="1" selected>1×</option><option value="2">2×</option>
+              <option value="5">5×</option><option value="10">10×</option>
+              <option value="30">30×</option><option value="60">60×</option>
+            </select>
+          </div>
+          <input id="timeline" type="range" aria-label="Replay time" step="any">
+          <div class="timeline-labels"><span id="time-start"></span><span id="time-end"></span></div>
+        </div>
+      </section>
+      <aside class="sidebar" aria-label="Replay events">
+        <section class="messages-panel" aria-labelledby="messages-title">
+          <header class="panel-header">
+            <div><h2 id="messages-title">Message paths</h2><p id="message-count"></p></div>
+            <select id="message-filter" aria-label="Filter message paths">
+              <option value="all">All types</option><option value="TEXT">Texts</option><option value="SOS">SOS</option>
+            </select>
+          </header>
+          <div id="message-list" class="message-list"></div>
+          <div id="message-details" class="message-details" aria-live="polite">Select a message to replay its recorded hops.</div>
+        </section>
+        <section class="drops-panel" aria-labelledby="drops-title">
+          <header class="panel-header">
+            <div><h2 id="drops-title">Packet drops</h2><p id="drop-total"></p></div>
+            <select id="drop-filter" aria-label="Map drop markers">
+              <option value="off">Markers off</option><option value="all">All reasons</option>
+            </select>
+          </header>
+          <div id="drop-counts" class="drop-counts"></div>
+        </section>
+      </aside>
+    </div>
+  </main>
+  <script id="run-data" type="application/json"><!-- RUN DATA --></script>
+  <script>/* SCRIPT */</script>
+</body>
+</html>
