@@ -75,6 +75,7 @@ class RunOptions:
     node_python: str = sys.executable
     force: bool = False
     dry_run: bool = False
+    rate_limits: bool = True             # False: SOS flood experiment without rate limits
 
 
 # --- pure helpers (no Mininet): these are what the unit tests exercise ----------------------
@@ -154,7 +155,7 @@ def build_manifest(plan: Plan, options: RunOptions, t0: float, started_utc: str,
         "nodes": {"count": len(plan.nodes),
                   "relays": sum(1 for n in plan.nodes if n.node_class == 1)},
         "plan_params": plan.params,
-        "node_config": NodeConfig(variant=options.variant).to_dict(),
+        "node_config": NodeConfig(variant=options.variant, rate_limits=options.rate_limits).to_dict(),
         "emulation": {
             "propagation": "logDistance", "exponent": options.exp, "port": options.port,
             "ssid": "adhocNet", "mode": "g", "channel": 5,
@@ -176,7 +177,8 @@ def write_run_files(plan: Plan, options: RunOptions, rundir: Path, t0: float,
     shutil.rmtree(rundir / "state", ignore_errors=True)
     (rundir / "state").mkdir(exist_ok=True)
     (rundir / "workload").mkdir(exist_ok=True)
-    (rundir / "node.toml").write_text(f'variant = "{options.variant}"\n', encoding="utf-8")
+    limits = "" if options.rate_limits else "rate_limits = false\n"
+    (rundir / "node.toml").write_text(f'variant = "{options.variant}"\n{limits}', encoding="utf-8")
     (rundir / "plan.json").write_text(json.dumps(plan.to_dict(), indent=1), encoding="utf-8")
     jobs = workload_files(plan)
     jobs.update(workload or {})  # scripted jobs (demo) replace the planned ones

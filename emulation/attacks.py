@@ -1,4 +1,7 @@
-"""Demo attackers: a forged message and a replayed one, sent by an ordinary node."""
+"""Attackers run by an ordinary node: forged and replayed messages (WP11), SOS flood (WP15).
+
+The dropping relay of WP15 is ``FloodEngine.forwarding = False``.
+"""
 
 from __future__ import annotations
 
@@ -20,6 +23,19 @@ def forge(node, victim_public_key: bytes) -> None:
                    msg_id=compute_msg_id(victim_public_key, _FORGED_SEQ))
     _log.warning("ATTACK forge mid=%s", fake.msg_id.hex())
     node.transmit(fake)
+
+
+def start_sos_flood(node, flood, rate: float, duration_s: float) -> None:
+    """Send fresh, validly signed SOS beacons from this identity, ``rate`` per second."""
+
+    async def run() -> None:
+        _log.warning("ATTACK sos flood at %.1f per second for %.0f s", rate, duration_s)
+        for _ in range(int(rate * duration_s)):
+            flood.submit(build_envelope(node.ctx.identity, node.next_sequence(), MsgType.SOS,
+                                        bytes(9), ttl=node.config.default_ttl))
+            await node.ctx.clock.sleep(1.0 / rate)
+
+    node.spawn(run(), "sos-flood")
 
 
 class Replayer:
