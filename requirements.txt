@@ -1,0 +1,6 @@
+# Python packages for Lifeline (Python 3.11 or newer; install.sh installs these into ./venv).
+# Mininet-WiFi is not on PyPI: install.sh installs it from source for the emulation runs.
+
+cryptography>=42      # Ed25519, X25519, HKDF, ChaCha20-Poly1305 (the protocol and tests)
+matplotlib>=3.7       # analysis.plots only
+pytest>=7.4           # test suite
